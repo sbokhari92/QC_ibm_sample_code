@@ -1,0 +1,121 @@
+import math
+from pandas import DataFrame as df
+import numpy as np
+
+import qiskit
+from qiskit import QuantumCircuit, QuantumRegister, ClassicalRegister, transpile
+from qiskit.visualization import plot_bloch_vector, plot_histogram, plot_bloch_multivector, plot_state_city, plot_state_qsphere
+from qiskit.visualization import array_to_latex
+from qiskit_aer import AerSimulator
+from qiskit_aer import Aer
+
+from qiskit.quantum_info import Statevector, Operator
+from qiskit.circuit.library import Initialize
+from qiskit.quantum_info import random_statevector
+
+#TESTING/TROUBLESHOOTING ------------------------- 
+import socket
+sites = ["google.com", "quantum.cloud.ibm.com", "auth.quantum-computing.ibm.com"]
+
+for site in sites:
+    try:
+        ip = socket.gethostbyname(site)
+        print(site, "->", ip)
+    except Exception as e:
+        print(site, "FAILED:", e)
+#CHECKING CORRECT QISKIT VERSION TO SUPPORT IBM QUANTUM PLATFORM -------------
+
+from qiskit_ibm_runtime import QiskitRuntimeService
+
+QiskitRuntimeService.save_account(channel= 'ibm_quantum_platform' , token="INSERT TOKEN HERE",instance="open-instance", overwrite=True)
+
+# Load saved IBM account
+service = QiskitRuntimeService(channel= 'ibm_quantum_platform') #This is your authenticated connection to IBM.
+
+# ESTIMATOR VS SAMPLER -------------------------------------------------------
+
+#Sampler → raw samples → explicit measurements
+#Estimator → expectation values → observable
+
+#EXAMPLE OF ESTIMATOR --------------------------------------------------------
+
+from qiskit import QuantumCircuit, transpile
+from qiskit.quantum_info import SparsePauliOp
+from qiskit_ibm_runtime import EstimatorV2
+
+backend = service.least_busy(operational=True, simulator=False)
+
+qc = QuantumCircuit(1)
+qc.h(0) # need this to create the superposition state |phi> = a|0> + b|1>, a=b = 1/sqrt(2)
+
+qc_transpiled = transpile(qc, backend=backend)
+
+#NOTICE: number of qubits in actual quantum circuit > qubits in model circuit in the code. Need to make them equal
+print("Original circuit qubits:", qc.num_qubits)
+print("Transpiled circuit qubits:", qc_transpiled.num_qubits) 
+
+""" Note: transpile means it translates source code (the high-level code from the physical quantum circuit with more qubits)
+to the high-level code here in python, and .num_qubits is the object forces it to spit out number of qubits in use"""
+
+# Make observable the same size as the transpiled circuit
+num_qubits = qc_transpiled.num_qubits
+
+observable = SparsePauliOp("Z")
+
+# IMPORTANT: use qc_transpiled.layout
+observable_isa = observable.apply_layout(qc_transpiled.layout)
+
+estimator = EstimatorV2(mode=backend)
+
+job = estimator.run([(qc_transpiled, observable_isa)])
+
+print("Job ID:", job.job_id())
+
+result = job.result()
+
+print(result)
+
+exp_value = result[0].data.evs
+std_dev = result[0].data.stds
+
+print("Expectation value:", exp_value)
+print("Standard deviation:", std_dev)
+
+#EXAMPLE OF SAMPLER --------------------------------------------------------
+
+from qiskit import QuantumCircuit, transpile
+from qiskit_ibm_runtime import SamplerV2
+
+# Select least busy real IBM quantum computer
+backend = service.least_busy(operational=True,simulator=False)
+print("Selected backend:", backend.name)
+
+# Build circuit
+qc = QuantumCircuit(1)
+
+# Create superposition
+qc.h(0)
+
+# Sampler needs measurements
+qc.measure_all()
+
+# Transpile for real IBM hardware
+qc_transpiled = transpile(qc, backend=backend)
+
+# Create Sampler primitive
+sampler = SamplerV2(mode=backend)
+
+# Submit job
+job = sampler.run([qc_transpiled])
+
+print("Job ID:", job.job_id())
+
+# Get result
+result = job.result()
+
+# Extract counts
+counts = result[0].data.meas.get_counts()
+
+print(counts)
+
+
